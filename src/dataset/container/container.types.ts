@@ -88,14 +88,16 @@ export type EarthGeoDataJson = {
   parts?: PartHeader[]
   polygons?: PolygonHeader[]
   stats?: Record<string, number>
-  data: string
 }
 
 export type LineTopology = 'polyline' | 'segments'
 
 export type EarthGeoDataIndexEntry = SourceCredit & Partial<GridShape> & {
   id: string
+  /** The envelope: the JSON this entry describes. */
   path: string
+  /** The gzipped payload that sits beside it — the bytes the envelope measures. */
+  payload: string
   kind: EarthGeoDataJson['kind']
   title: string
   topology?: LineTopology

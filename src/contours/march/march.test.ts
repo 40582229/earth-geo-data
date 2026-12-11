@@ -7,13 +7,13 @@ import { earthRadiusM, samplerFromGrid } from '../../projection/projector/index.
 import { buildContours, hypsometricLevels } from './march.js'
 
 /* Segment counts from the Python reference implementation (gen-terrain.py's
-   marching_squares), run over the same grid at the same sixteen levels. These
-   are exact: every one of the sixteen cases, both saddles included, has to
-   agree or the number moves. */
+   marching_squares), run over this same reduced grid at the same sixteen
+   levels. These are exact: every one of the sixteen cases, both saddles
+   included, has to agree or the number moves. */
 const reference = {
-  total: 2197861,
-  counts: [121474, 99399, 137138, 264533, 399429, 328782, 51559, 244658,
-    222819, 147714, 90776, 48646, 16672, 13146, 10774, 342],
+  total: 1020535,
+  counts: [67119, 55012, 71191, 128280, 185387, 150215, 21866, 109355,
+    96692, 63100, 37120, 20014, 6392, 4816, 3942, 34],
 }
 
 /** Which level a vertex belongs to, found from the level offsets. */
@@ -25,7 +25,7 @@ const findLevel = (lines: { levels: { level: number; offset: number }[] }, verte
   return lines.levels[0].level
 }
 
-const grid = await loadElevationGrid('terrain-4096')
+const grid = await loadElevationGrid('terrain-10800', { divisor: 4 })
 
 test('levels traced', () => {
   assert.equal(buildContours(grid).levels.length, hypsometricLevels.length)
@@ -76,10 +76,14 @@ test('every line is drawn at its own height', () => {
   assert.equal(vertical, 0)
 })
 
-test('and tracing back to the grid gives that height again', () => {
-  const flat = buildContours(grid, { view: { surface: 'plane' } })
+test('and tracing back to the grid gives that height again', async () => {
+  /* One level, on the whole grid: a contour vertex must sit where the full grid
+     is exactly that high, which a reduced grid could not promise — it is an
+     average of the cells around it. */
+  const full = await loadElevationGrid('terrain-10800')
+  const flat = buildContours(full, { view: { surface: 'plane' }, levels: [1000] })
   const perDegree = 6 / 180
-  const sample = samplerFromGrid(grid.data)
+  const sample = samplerFromGrid(full.data)
   let worst = 0
   let worstLevel = 0
   for (let vertex = 0; vertex < flat.positions.length / 3; vertex += 617) {
@@ -160,18 +164,18 @@ test('every 0 is rejected', () => {
   assert.throws(() => buildContours(grid, { every: 0 }))
 })
 
-test('ETOPO surface contour segments', async () => {
-  const etopo = await loadElevationGrid('etopo2022-surface-4096')
-  assert.equal(buildContours(etopo).segments, 2136195)
-})
-
-test('a surface can be handed straight to the tracer', async () => {
-  const surface = await loadSurface('terrain-4096')
+test('a surface that kept its heights can be handed straight to the tracer', async () => {
+  const surface = await loadSurface('terrain-10800', { divisor: 4, keepHeights: true })
   assert.equal(buildContours(surface).segments, reference.total)
 })
 
+test('a surface without them says what to do about it', async () => {
+  const surface = await loadSurface('terrain-10800', { divisor: 4 })
+  assert.throws(() => buildContours(surface), /keepHeights/)
+})
+
 test('and the lines carry the view it was built with', async () => {
-  const surface = await loadSurface('terrain-4096')
+  const surface = await loadSurface('terrain-10800', { divisor: 4, keepHeights: true })
   const lines = buildContours(surface)
   assert.deepEqual(lines.view, surface.view)
   assert.equal(lines.width, surface.width)

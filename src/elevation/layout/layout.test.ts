@@ -5,7 +5,7 @@ import type { ElevationGrid } from '../grid/index.js'
 import { loadElevationGrid } from '../grid/index.js'
 import { gridLayout } from './layout.js'
 
-const grid = await loadElevationGrid('terrain-4096')
+const grid = await loadElevationGrid('terrain-10800')
 
 test('the shipped grid lays its cells out on an equirectangular grid, north first', () => {
   const header = gridLayout(grid)
@@ -14,7 +14,14 @@ test('the shipped grid lays its cells out on an equirectangular grid, north firs
 })
 
 test('and the header it hands back is the one the data carries', () => {
-  assert.equal(gridLayout(grid), grid.data.grid)
+  assert.deepEqual(gridLayout(grid), grid.data.grid)
+})
+
+test('but the shape is the grid being drawn, not the file it came from', async () => {
+  const half = await loadElevationGrid('terrain-10800', { divisor: 2 })
+  const header = gridLayout(half)
+  assert.deepEqual([header.width, header.height], [half.width, half.height])
+  assert.equal(header.longitudeSpan, gridLayout(grid).longitudeSpan)
 })
 
 /* The two refusals exist so a grid this package cannot draw is not drawn wrong

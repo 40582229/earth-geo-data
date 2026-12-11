@@ -4,11 +4,11 @@ import test from 'node:test'
 import { samplerFromGrid } from '../../projection/projector/index.js'
 import { loadSurface } from './surface.js'
 
-const sphere = await loadSurface('terrain-4096')
-const plane = await loadSurface('terrain-4096', { view: { surface: 'plane' } })
+const sphere = await loadSurface('terrain-10800', { divisor: 4 })
+const plane = await loadSurface('terrain-10800', { divisor: 4, view: { surface: 'plane' } })
 
 test('vertices (one extra column closes the seam)', () => {
-  assert.equal(sphere.count, (4096 + 1) * 2048)
+  assert.equal(sphere.count, (2700 + 1) * 1350)
 })
 
 test('positions', () => {
@@ -20,7 +20,7 @@ test('colours', () => {
 })
 
 test('triangles', () => {
-  assert.equal(sphere.indices.length / 3, 4096 * 2047 * 2)
+  assert.equal(sphere.indices.length / 3, 2700 * 1349 * 2)
 })
 
 test('info holds what was measured, not a second copy of the surface', () => {
@@ -35,7 +35,7 @@ test('the sphere is the shape it was built as', () => {
 })
 
 test('degrees per column', () => {
-  assert.equal(Number(sphere.info.cellDegrees.toFixed(4)), 0.0879)
+  assert.equal(Number(sphere.info.cellDegrees.toFixed(4)), 0.1333)
 })
 
 test('relief is pushed out, and the ocean floor is inside sea level', () => {
@@ -43,8 +43,20 @@ test('relief is pushed out, and the ocean floor is inside sea level', () => {
     `${sphere.info.radiusMin.toFixed(3)} .. ${sphere.info.radiusMax.toFixed(3)}`)
 })
 
-test('every colour channel is 0..1', () => {
-  assert.ok(sphere.colors.every((channel) => channel >= 0 && channel <= 1))
+test('every colour channel is a 16-bit value', () => {
+  assert.equal(sphere.colors instanceof Uint16Array, true)
+  assert.ok(sphere.colors.every((channel) => channel >= 0 && channel <= 65535))
+})
+
+test('the heights are gone unless they were asked for', () => {
+  assert.equal('heights' in sphere, false)
+  assert.equal(sphere.positions.length, sphere.count * 3)
+})
+
+test('and they are the grid it was built from when they were', async () => {
+  const kept = await loadSurface('terrain-10800', { divisor: 4, keepHeights: true })
+  assert.equal(kept.heights instanceof Float32Array, true)
+  assert.equal(kept.heights?.length, 2700 * 1350)
 })
 
 test('the sampler finds the Himalaya, not the sea', () => {

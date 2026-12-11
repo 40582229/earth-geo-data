@@ -6,7 +6,7 @@ import type {
 } from '../../dataset/container/index.js'
 import { parseEarthGeoData } from '../../dataset/container/index.js'
 import type { Reader } from '../reader/index.js'
-import { defaultReader } from '../reader/index.js'
+import { asText, defaultReader, gunzip } from '../reader/index.js'
 import type { SourceOptions } from './open.types.js'
 
 /** Cached per base, because loading six datasets should not fetch the manifest
@@ -46,8 +46,8 @@ export const datasetIndex = (options: SourceOptions = {}): Promise<EarthGeoDataI
   return pending
 }
 
-const parseIndex = (text: string): EarthGeoDataIndex => {
-  return JSON.parse(text) as EarthGeoDataIndex
+const parseIndex = (bytes: Uint8Array): EarthGeoDataIndex => {
+  return JSON.parse(asText(bytes)) as EarthGeoDataIndex
 }
 
 /** The manifest entry for an id, or the entry whose path matches. */
@@ -75,25 +75,23 @@ export const isPath = (source: string): boolean => {
   return source.includes('/') || source.endsWith('.json')
 }
 
-/* Open a dataset by id or by path. */
+/* Open a dataset by id or by path: the envelope says what it holds, the payload
+   beside it holds the bytes. */
 export const openDataset = async (
   source: string,
   options: SourceOptions = {},
 ): Promise<EarthGeoData> => {
   const read = readerFor(options)
-
-  if (isPath(source)) {
-    const text = await read(source, options.signal)
-    if (options.verify) {
-      await verify(source, text, (await datasetEntry(source, options)).sha256)
-    }
-    return parseEarthGeoData(JSON.parse(text) as EarthGeoDataJson)
-  }
-
   const entry = await datasetEntry(source, options)
-  const text = await read(entry.path, options.signal)
-  if (options.verify) await verify(entry.path, text, entry.sha256)
-  return parseEarthGeoData(JSON.parse(text) as EarthGeoDataJson)
+
+  const compressed = await read(entry.payload, options.signal)
+  if (options.verify) await verify(entry.payload, compressed, entry.sha256)
+
+  const envelope = await read(entry.path, options.signal)
+  return parseEarthGeoData(
+    JSON.parse(asText(envelope)) as EarthGeoDataJson,
+    await gunzip(compressed),
+  )
 }
 
 /** Every dataset in the manifest. */
@@ -101,9 +99,10 @@ export const listDatasets = async (options: SourceOptions = {}): Promise<EarthGe
   return (await datasetIndex(options)).datasets
 }
 
-const verify = async (path: string, text: string, expected: string): Promise<void> => {
-  const bytes = new TextEncoder().encode(text)
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
+const verify = async (path: string, bytes: Uint8Array, expected: string): Promise<void> => {
+  // The digest wants an ArrayBuffer-backed view; this is that view, not a copy.
+  const view = new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength)
+  const digest = await crypto.subtle.digest('SHA-256', view)
   const actual = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
   if (actual !== expected) {
     throw new Error(`earthGeoData: ${path} has sha256 ${actual}, the manifest says ${expected}`)

@@ -1,7 +1,9 @@
-import type { GridHeader } from '../../dataset/container/index.js'
-import type { ElevationGrid } from '../grid/index.js'
+import type { EarthGeoData, GridHeader, GridShape } from '../../dataset/container/index.js'
 
-export const gridLayout = (grid: ElevationGrid): GridHeader => {
+/** What the layout needs: the file it came from, and the shape being drawn. */
+export type GridLayoutSource = GridShape & { data: EarthGeoData }
+
+export const gridLayout = (grid: GridLayoutSource): GridHeader => {
   const header = grid.data.grid
   if (!header) {
     throw new Error(
@@ -20,5 +22,8 @@ export const gridLayout = (grid: ElevationGrid): GridHeader => {
       'at the north pole. A south-first grid would come out upside down, so it stops here.',
     )
   }
-  return header
+  /* The header describes the file; the grid may have been read at a coarser step,
+     so the shape comes from the grid that is actually being drawn. Everything
+     else — spans, where column 0 sits — is the file's. */
+  return { ...header, width: grid.width, height: grid.height }
 }

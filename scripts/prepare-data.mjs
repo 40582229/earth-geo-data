@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /* Fills data/ with the grids and writes a manifest describing exactly what is
-   there: the elevation grids are copied from a source folder, the land cover is
-   fetched by scripts/fetch-landcover.py, and everything on disk gets an entry. */
+   there: one envelope per dataset, the gzipped payload beside it, and an entry
+   for everything on disk. */
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkg = join(here, '..')
@@ -34,14 +35,13 @@ if (!source) {
 
 const index = JSON.parse(await readFile(join(source, 'index.json'), 'utf8'))
 
-/** The seven grids: the five Terrarium resolutions, and ETOPO's two surfaces. */
-const isElevation = (entry) =>
-  entry.path.startsWith('terrain/terrain-') || entry.path.startsWith('etopo/')
+/** The Terrarium grids, coarse to fine. */
+const isElevation = (entry) => entry.path.startsWith('terrain/terrain-')
 
-/* Three of the seven ship. The rest of the pyramid is 265 MB, and one of them is
-   past GitHub's file limit, so they are opt-in: `--all` copies every resolution
-   the source offers, which is what you want locally and never in CI. */
-const shippedElevation = ['terrain-4096', 'etopo2022-bed-4096', 'etopo2022-surface-4096']
+/* One ships: 10800 is 3.7 km a cell, and finer than that is over GitHub's file
+   limit even gzipped. `--all` takes every resolution the source offers, which is
+   what you want locally and never in CI. */
+const shippedElevation = ['terrain-10800']
 const wantsEverything = process.argv.includes('--all')
 
 const elevation = index.datasets
@@ -55,13 +55,57 @@ if (!elevation.length) {
 
 await mkdir(dataDirectory, { recursive: true })
 
-for (const entry of elevation) {
-  const destination = join(dataDirectory, entry.path)
+/** `terrain/x.json` arrives as `terrain/x.bin.gz`. */
+const payloadOf = (path) => path.replace(/\.json$/, '.bin.gz')
+
+/* The source ships earthGeoData/1: the payload base64'd into the envelope. Write
+   earthGeoData/2 instead — the envelope without the payload, and a separate
+   gzipped file — which is a third smaller and does not need decoding to text. */
+const write = async (path, envelope) => {
+  const { data, format, ...rest } = envelope
+  if (data === undefined) throw new Error(`${path}: the source envelope has no payload`)
+  if (format !== 'earthGeoData/1') {
+    console.error(`  warn  ${path}: envelope is ${format}, expected earthGeoData/1`)
+  }
+
+  const bytes = Buffer.from(data, 'base64')
+  if (bytes.length !== envelope.byteLength) {
+    throw new Error(
+      `${path}: the payload decodes to ${bytes.length} bytes, the envelope says ${envelope.byteLength}`,
+    )
+  }
+
+  const destination = join(dataDirectory, path)
   await mkdir(dirname(destination), { recursive: true })
-  await copyFile(join(source, entry.path), destination)
+
+  const envelopeJson = { format: 'earthGeoData/2', ...rest }
+  const gzipped = gzipSync(bytes, { level: 9 })
+  await writeFile(destination, `${JSON.stringify(envelopeJson)}\n`)
+  await writeFile(join(dataDirectory, payloadOf(path)), gzipped)
+
+  return {
+    bytes: gzipped.length,
+    sourceBytes: bytes.length,
+    sha256: createHash('sha256').update(gzipped).digest('hex'),
+  }
 }
 
-/** Every dataset file in data/, relative to it and sorted. index.json is not one. */
+const written = new Map()
+
+const hashPayload = async (file) => {
+  const bytes = await readFile(file)
+  return {
+    bytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+}
+
+for (const entry of elevation) {
+  const envelope = JSON.parse(await readFile(join(source, entry.path), 'utf8'))
+  written.set(entry.path, await write(entry.path, envelope))
+}
+
+/** Every envelope in data/, relative to it and sorted. index.json is not one. */
 const datasetsIn = async (dir, prefix = '') => {
   const found = []
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -75,21 +119,22 @@ const datasetsIn = async (dir, prefix = '') => {
 /* An entry for a file the source manifest did not describe. Everything in it is
    read straight out of the envelope the file carries, the same fields the source uses,
    so both kinds of entry sit in one list without a special case. */
-const describe = (path, envelope, bytes, sha256) => {
+const describe = (path, envelope, written) => {
   const grid = envelope.grid ?? {}
   const origin = envelope.source ?? {}
 
   return {
     id: envelope.id,
     path,
+    payload: payloadOf(path),
     kind: envelope.kind,
     title: envelope.title,
     width: grid.width,
     height: grid.height,
     unit: grid.unit,
-    bytes,
+    bytes: written.bytes,
     sourceBytes: envelope.byteLength,
-    sha256,
+    sha256: written.sha256,
     licence: origin.licence,
     attribution: origin.attribution,
     retrieved: origin.retrieved,
@@ -102,14 +147,14 @@ const onDisk = await datasetsIn(dataDirectory)
 const datasets = []
 
 for (const path of onDisk) {
-  const body = await readFile(join(dataDirectory, path))
-  const sha256 = createHash('sha256').update(body).digest('hex')
+  const envelope = JSON.parse(await readFile(join(dataDirectory, path), 'utf8'))
   const entry = fromSource.get(path)
+  const hashes = written.get(path) ?? await hashPayload(join(dataDirectory, payloadOf(path)))
 
   datasets.push(
     entry
-      ? { ...entry, bytes: body.length, sha256 }
-      : describe(path, JSON.parse(body.toString('utf8')), body.length, sha256),
+      ? { ...entry, path, payload: payloadOf(path), ...hashes }
+      : describe(path, envelope, hashes),
   )
 }
 
@@ -139,7 +184,7 @@ for (const entry of datasets) {
 }
 
 const manifest = {
-  format: index.format,
+  format: 'earthGeoData-index/2',
   generated: new Date().toISOString().slice(0, 10),
   root: './',
   totals: {
@@ -156,6 +201,6 @@ const manifest = {
 await writeFile(join(dataDirectory, 'index.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 
 console.log(
-  `\n${datasets.length} datasets, ${(bytes / 1e6).toFixed(1)} MB of JSON, ` +
+  `\n${datasets.length} datasets, ${(bytes / 1e6).toFixed(1)} MB gzipped, ` +
   `${(payload / 1e6).toFixed(1)} MB of payload -> ${dataDirectory}`,
 )

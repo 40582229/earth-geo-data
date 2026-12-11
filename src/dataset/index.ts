@@ -1,4 +1,4 @@
-export { EarthGeoData, parseEarthGeoData, base64ToBytes, formatId } from './container/index.js'
+export { EarthGeoData, parseEarthGeoData, formatId } from './container/index.js'
 
 export type {
   DataSource,

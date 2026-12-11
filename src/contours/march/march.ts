@@ -1,7 +1,12 @@
 import { defaultView, projector } from '../../projection/projector/index.js'
 import type { ElevationGrid } from '../../elevation/grid/index.js'
+import type { ElevationSurface } from '../../elevation/surface/index.js'
 import { gridLayout } from '../../elevation/layout/index.js'
 import type { ContourLevel, ContourLines, ContourOptions } from './march.types.js'
+
+/** What there is to trace: a grid always has its heights; a surface only when it
+ *  was built with `keepHeights`. */
+export type ContourSource = ElevationGrid | ElevationSurface
 
 /* Marching squares, one cell at a time: the four corners give a min and a max,
    so only the levels between them can cross. Cases 5 and 10 are ambiguous and
@@ -17,12 +22,19 @@ export const hypsometricLevels: readonly number[] = Object.freeze([
 /** Vertices a level's buffer starts with; it doubles as needed. */
 const initialVertices = 8192
 
-/* Trace the height lines out of a grid. */
+/* Trace the height lines out of a grid, or out of a surface that kept its heights. */
 export const buildContours = (
-  grid: ElevationGrid,
+  grid: ContourSource,
   options: ContourOptions = {},
 ): ContourLines => {
-  const { width, height, heights } = grid
+  const { width, height } = grid
+  const heights = grid.heights
+  if (!heights) {
+    throw new Error(
+      `earthGeoData/${grid.data.id}: this surface was built without keepHeights, so there is ` +
+      'no height grid to trace. Build it with { keepHeights: true }, or trace the grid itself.',
+    )
+  }
   const layout = gridLayout(grid)
   /* Inherit the view from a surface, because a surface *is* a grid — and a
      caller who has just built one should not have to say "the same one, again"
@@ -30,7 +42,7 @@ export const buildContours = (
      explicit `options.view` still wins. */
   const project = projector({ ...defaultView, ...grid.view, ...options.view })
   const view = project.view
-  const levels = resolveLevels(grid, options)
+  const levels = resolveLevels(grid, heights, options)
   const count = levels.length
 
   /* Grid space to degrees, hoisted out of the loop. These are the same two
@@ -218,10 +230,14 @@ const lowerBound = (levels: readonly number[], value: number): number => {
   return lowerIndex
 }
 
-const resolveLevels = (grid: ElevationGrid, options: ContourOptions): number[] => {
+const resolveLevels = (
+  grid: ContourSource,
+  heights: Float32Array,
+  options: ContourOptions,
+): number[] => {
   let levels: number[]
   if (options.levels) levels = [...options.levels]
-  else if (options.every !== undefined) levels = levelsEvery(grid, options.every)
+  else if (options.every !== undefined) levels = levelsEvery(grid, heights, options.every)
   else levels = [...hypsometricLevels]
 
   if (!levels.length) {
@@ -246,11 +262,11 @@ const resolveLevels = (grid: ElevationGrid, options: ContourOptions): number[] =
   return unique
 }
 
-const levelsEvery = (grid: ElevationGrid, every: number): number[] => {
+const levelsEvery = (grid: ContourSource, heights: Float32Array, every: number): number[] => {
   if (!(every > 0)) {
     throw new Error(`earthGeoData: contours every ${every} — it has to be more than 0 metres`)
   }
-  const { min, max } = grid.data.range ?? scanRange(grid.heights)
+  const { min, max } = grid.data.range ?? scanRange(heights)
   const levels: number[] = []
   const firstStep = Math.ceil(min / every)
   const lastStep = Math.floor(max / every)
