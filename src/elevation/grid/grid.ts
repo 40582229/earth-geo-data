@@ -1,14 +1,15 @@
 import type { EarthGeoData } from '../../dataset/container/index.js'
 import { openDataset } from '../../source/index.js'
-import type { SourceOptions } from '../../source/index.js'
-import type { ElevationGrid } from './grid.types.js'
+import { reduceGrid } from '../reduce/index.js'
+import type { ElevationGrid, LoadElevationOptions } from './grid.types.js'
 
 /* Fetch a terrain grid and decode it to metres. */
 export const loadElevationGrid = async (
-  source = 'terrain-1024',
-  options: SourceOptions = {},
+  source = 'terrain-10800',
+  options: LoadElevationOptions = {},
 ): Promise<ElevationGrid> => {
-  return gridFromData(await openDataset(source, options))
+  const grid = gridFromData(await openDataset(source, options))
+  return options.divisor === undefined ? grid : reduceGrid(grid, options.divisor)
 }
 
 /** The same, for a dataset you already have. */

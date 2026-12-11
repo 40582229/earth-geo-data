@@ -3,6 +3,20 @@
 Rules for anyone — human or agent — changing this repository. They are not
 suggestions; code that ignores them will be sent back.
 
+## Rules
+
+- **The owner must be able to explain every line.** This is a learning project.
+  Keep changes small and explain them. Do not add features, maths or refactors
+  that were not asked for.
+- **Do not commit, push or open a pull request unless asked.** The owner says
+  when. The section at the bottom is how a change is landed once they have.
+- **The README describes what the code does — nothing it is going to do, and
+  nothing it used to do.** It changes in the same commit as the code, including
+  its numbers: a segment count, a byte total or a timing is either measured or
+  absent.
+- **Comment lines are a budget, not a style.** About 200 of the 3,300 lines in
+  `src/` are comments. A change that doubles that will be sent back.
+
 ## Naming
 
 **Full names, spelled out.** A name is read far more often than it is typed, so
@@ -37,11 +51,11 @@ const byId = new Map(...)
 `ElevationGrid`, `GlobeView`, `SurfaceColour`.
 
 **Files and folders are lowercase**, hyphenated when there is more than one
-word: `prepare-data.mjs`, `fetch-landcover.py`, `landcover/earth.ts`.
+word: `prepare-data.mjs`, `elevation/surface.ts`, `grid.types.ts`.
 
 Two things keep their own casing because they belong to someone else: environment
 variables (`EARTHGEO_SOURCE`) and format identifiers in strings
-(`'earthGeoData/1'`).
+(`'earthGeoData/2'`).
 
 What is left short is what the domain already speaks: the coordinates `x`, `y`,
 `z`, `lon`, `lat`, and the colour triple `rgb`. Everything else is written out —
@@ -51,10 +65,10 @@ What is left short is what the domain already speaks: the coordinates `x`, `y`,
 repository — not for exports, not for helpers:
 
 ```ts
-export const loadLandCover = async (
-  source = 'landcover-4096',
-  options: SourceOptions = {},
-): Promise<LandCoverGrid> => landCoverFromData(await openDataset(source, options))
+export const loadElevationGrid = async (
+  source = 'terrain-10800',
+  options: LoadElevationOptions = {},
+): Promise<ElevationGrid> => gridFromData(await openDataset(source, options))
 
 const snowAmount = (latitude: number, metres: number): number => {
   const fraction = (snowWarmEdgeC - annualMeanCelsius(latitude, metres)) / snowBandC
@@ -93,14 +107,12 @@ that way; a change that doubles it will be sent back.
 
 | folder | what lives there |
 |---|---|
-| `src/dataset/` | the `earthGeoData/1` container: decode, validate, read |
+| `src/dataset/` | the `earthGeoData/2` container: decode, validate, read |
 | `src/source/` | getting the bytes — file in Node, `fetch` in a browser |
 | `src/projection/` | lon/lat → xyz, the one place that knows where anything is |
-| `src/colour/` | the elevation ramp and the land-cover palette |
-| `src/elevation/` | a grid becomes a surface (globe or flat map) |
+| `src/colour/` | the elevation ramp: height in metres, linear rgb out |
+| `src/elevation/` | a grid becomes a surface (globe or flat map), and can be read at a coarser step |
 | `src/contours/` | marching squares, height lines out of a grid |
-| `src/boundaries/` | rings out of a polygon dataset, as line segments |
-| `src/landcover/` | a class grid, and the temperature blend that paints it |
 
 Each folder has an `index.ts` barrel; import through it, not through the files
 behind it. Every folder is also a published subpath — `earth-geo-data/colour`
@@ -135,7 +147,7 @@ src/colour/ramp/
 Two files are not modules and get no folder: `index.ts`, which is the barrel
 itself, and a folder-level `types.ts`, which holds a type the whole folder
 speaks — `src/colour/types.ts` keeps `Color3` because it is the colour triple
-and `ramp` and `landcover` are only users of it. A type that belongs to one
+and `ramp` and the surface builder are only users of it. A type that belongs to one
 module goes in that module's `.types.ts`, however many modules import it:
 `GridShape` stays in `container.types.ts` because that is where the format
 declares it.
@@ -195,6 +207,14 @@ export type FieldSummary = Pick<FieldHeader, 'name' | 'type'> & { unit: string |
 The `Pick` says which keys the manifest repeats, the rest says what changed,
 and both are on one line.
 
+**Import types with `import type`.** It is erased at build time, so a type-only
+import cannot pull a module into the bundle or into a cycle.
+
+**Derive what a function hands back; do not restate it.** A prop built out of
+another module's result is `Pick<ElevationSurface, 'view'>` or
+`Omit<GlobeData, 'width' | 'height'>`, so a change at the source flows through
+instead of needing to be found.
+
 **A shape with no runtime cannot be tested at runtime.** When the shape itself
 is the contract — the wire headers above — pin it with a compile-time check in
 the `.test.ts` beside it: `container.test.ts` holds each header against a
@@ -213,8 +233,9 @@ purpose, watch the compiler refuse the build, put it back. The same goes for a
 runtime test — empty the body of the thing it covers and watch it go red.
 
 **A cast is a claim, not a proof.** Outside a test that builds a value the type
-forbids on purpose, `src/` has three, all in `open.ts`, all the same claim: that
-`JSON.parse` returned what the type says. That is the edge and it is the only
+forbids on purpose, `src/` has four, all in `open.ts`: three of them the claim
+that `JSON.parse` returned what the type says, and one narrowing a payload's
+`ArrayBufferLike` to `ArrayBuffer` so `crypto.subtle` will hash it. That is the edge and it is the only
 place one is allowed; `as const` is not a cast, and `layout.test.ts`'s
 `as unknown as ElevationGrid` is a refusal test earning its keep. Everywhere
 else `unknown` goes in and a checked type comes out, with the error naming the
@@ -232,7 +253,7 @@ npm install          # dev dependencies only; there are no runtime ones
 npm run clean        # removes dist/ and .test-dist/
 npm run build        # tsc -> dist/, with *.test.ts left out
 npm run typecheck    # tsc --noEmit over src/ and the tests beside it
-npm test             # builds dist/ and .test-dist/, then 123 checks on the data
+npm test             # builds dist/ and .test-dist/, then 105 checks on the data
 npm run prepare-data # fill data/ from a source folder (see below)
 ```
 
@@ -267,28 +288,28 @@ half a gigabyte each.
 
 ## Data
 
-Four grids and the land polygons ship, 78.4 MB, all of them committed:
-`terrain-4096`, both `etopo2022-4096` surfaces, `landcover-4096` and
-`boundaries/ne-110m-land`. The finer Terrarium resolutions are listed in
-`.gitignore` and are opt-in:
+One grid ships, and it is committed: `terrain-10800`, 89.4 MB gzipped against
+116.6 MB of payload. It is stored as `earthGeoData/2` — a small envelope plus a
+gzipped `.bin.gz` beside it — which `prepare-data` writes out of a source folder
+of `earthGeoData/1` files (the payload base64'd into the envelope).
 
 ```bash
-EARTHGEO_SOURCE=/path/to/earthGeoData npm run prepare-data -- --all
-python3 scripts/fetch-landcover.py                      # rebuild the class grid
+EARTHGEO_SOURCE=/path/to/earthGeoData npm run prepare-data           # the shipped grid
+EARTHGEO_SOURCE=/path/to/earthGeoData npm run prepare-data -- --all  # every resolution
 ```
 
-Without `--all`, `prepare-data` copies only the shipped three and leaves
-anything else in `data/` alone, then rewrites `data/index.json` to describe
-exactly what is on disk. That file is generated — never hand-edit it.
+The coarser Terrarium resolutions (1024, 2048, 4096, 5120, 7200) are opt-in that
+way and are not committed. Sampling the shipped grid down is `divisor` at load
+time, which is a read, not a file.
 
-Anything you add to `data/` by hand is picked up by the next run and described
-from its own envelope, which is how `landcover-4096` survived being fetched by a
-different script.
+`data/index.json` is generated — never hand-edit it. The manifest records the
+envelope, the payload path, the compressed size, the raw size and a SHA-256 of
+the payload, and `npm test` checks all of them against what is on disk.
 
 ## Pull requests
 
-`main` takes changes only through a pull request, so every change starts on a
-branch:
+Once the owner has asked for it to land, `main` takes changes only through a pull
+request, so every change starts on a branch:
 
 ```bash
 git switch -c what-you-are-doing
@@ -313,5 +334,5 @@ The human marks it ready, reads the review, and merges it in the browser.
 npm run typecheck && npm test
 ```
 
-All 123 checks pass, `data/` holds the four grids, the land polygons and nothing
-else, and the diff contains no banner comments.
+All 105 checks pass, `data/` holds one envelope and one payload and nothing else,
+and the diff contains no banner comments.

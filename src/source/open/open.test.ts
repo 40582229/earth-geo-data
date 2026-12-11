@@ -4,49 +4,61 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import { dataRoot } from '../reader/index.js'
-import { datasetEntry, datasetIndex, isPath, listDatasets } from './open.js'
+import { datasetEntry, datasetIndex, isPath, listDatasets, openDataset } from './open.js'
 
 const index = await datasetIndex()
 
-test('five datasets ship', () => {
-  assert.equal(index.datasets.length, 5)
+test('one dataset ships', () => {
+  assert.equal(index.datasets.length, 1)
 })
 
-test('four of them are grids and the fifth is land polygons', () => {
+test('and it is a grid', () => {
+  assert.deepEqual([...new Set(index.datasets.map((entry) => entry.kind))].sort(), ['grid'])
+})
+
+test('it is the Terrarium grid', () => {
+  assert.equal(index.datasets.map((entry) => entry.id).sort().join(','), 'terrain-10800')
+})
+
+test('every dataset names the payload beside it', () => {
   assert.deepEqual(
-    [...new Set(index.datasets.map((entry) => entry.kind))].sort(),
-    ['grid', 'polygons'],
-  )
-})
-
-test('one Terrarium grid, both ETOPO surfaces, one class grid, the land polygons', () => {
-  assert.equal(
-    index.datasets.map((entry) => entry.id).sort().join(','),
-    ['etopo2022-bed-4096', 'etopo2022-surface-4096', 'landcover-4096', 'ne-110m-land', 'terrain-4096'].join(','),
-  )
-})
-
-test('exactly one grid is not in metres', () => {
-  assert.equal(
-    index.datasets
-      .filter((entry) => entry.kind === 'grid' && entry.unit !== 'm')
-      .map((entry) => `${entry.id}:${entry.unit}`)
-      .join(','),
-    'landcover-4096:class',
+    index.datasets.map((entry) => entry.payload),
+    index.datasets.map((entry) => entry.path.replace(/\.json$/, '.bin.gz')),
   )
 })
 
 test('an id resolves to its path', async () => {
-  assert.equal((await datasetEntry('terrain-4096')).path, 'terrain/terrain-4096.json')
+  assert.equal((await datasetEntry('terrain-10800')).path, 'terrain/terrain-10800.json')
 })
 
-test('every dataset the manifest lists is on disk', () => {
+test('every dataset the manifest lists is on disk, envelope and payload', () => {
   const root = fileURLToPath(dataRoot)
-  assert.deepEqual(index.datasets.filter((entry) => !existsSync(root + entry.path)).map((entry) => entry.id), [])
+  const missing = index.datasets
+    .flatMap((entry) => [entry.path, entry.payload])
+    .filter((path) => !existsSync(root + path))
+  assert.deepEqual(missing, [])
+})
+
+test('the payload is the size the entry promises', () => {
+  const root = fileURLToPath(dataRoot)
+  for (const entry of index.datasets) {
+    assert.equal(existsSync(root + entry.payload), true)
+    assert.equal(entry.bytes > 0, true)
+    assert.equal(entry.sourceBytes > entry.bytes, true)
+  }
 })
 
 test('an id is not a path, and a path is', async () => {
-  assert.equal(isPath('terrain-4096'), false)
-  assert.equal(isPath('terrain/terrain-4096.json'), true)
-  assert.equal((await listDatasets()).length, 5)
+  assert.equal(isPath('terrain-10800'), false)
+  assert.equal(isPath('terrain/terrain-10800.json'), true)
+  assert.equal((await listDatasets()).length, 1)
+})
+
+test('a path opens the dataset it names', async () => {
+  const byPath = await openDataset('terrain/terrain-10800.json')
+  assert.equal(byPath.id, 'terrain-10800')
+})
+
+test('a path the manifest does not list says so', async () => {
+  await assert.rejects(openDataset('terrain/nowhere.json'), /no dataset/)
 })

@@ -1,7 +1,7 @@
 import type { Color3 } from '../../colour/types.js'
 import type { EarthGeoData, GridShape } from '../../dataset/container/index.js'
 import type { ElevationSampler, GlobeView } from '../../projection/projector/index.js'
-import type { SourceOptions } from '../../source/index.js'
+import type { LoadElevationOptions } from '../grid/index.js'
 
 /* The colour of one vertex, in the space a vertex buffer wants — linear, not sRGB. */
 export type SurfaceColour = (value: number, row: number, column: number) => Color3
@@ -34,16 +34,19 @@ export type SurfaceInfo = {
 export type ElevationSurface = GridShape & {
   kind: 'surface'
   positions: Float32Array
-  /** Linear rgb, one triple per vertex — the default elevation ramp unless
-   *  `colourOf` said otherwise. */
-  colors: Float32Array
+  /** Linear rgb, 16 bits a channel, one triple per vertex — the default elevation
+   *  ramp unless `colourOf` said otherwise. 16 rather than 8 because these are
+   *  linear values: at 8 bits the deep ocean steps. */
+  colors: Uint16Array
   indices: Uint32Array
   count: number
   /** The view it was built with, in full. Anything drawn on this surface should
    *  use it — `buildContours(surface)` reads it from here so the lines land on
    *  the terrain instead of on a different-sized sphere. */
   view: GlobeView
-  heights: Float32Array
+  /** The grid it was built from, kept only when `keepHeights` asked for it. The
+   *  positions already carry every height, so it is not needed to draw. */
+  heights?: Float32Array
   info: SurfaceInfo
   sample: ElevationSampler
   data: EarthGeoData
@@ -56,6 +59,11 @@ export type SurfaceOptions = {
   view?: Partial<GlobeView>
 
   colourOf?: SurfaceColour
+
+  /** Keep the height grid on the surface, for `buildContours` or for maths that
+   *  wants metres rather than vertex positions. Default: gone, which is 117 MB
+   *  on the 10800 grid. */
+  keepHeights?: boolean
 }
 
-export type LoadOptions = SourceOptions & SurfaceOptions
+export type LoadOptions = LoadElevationOptions & SurfaceOptions

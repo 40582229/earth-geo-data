@@ -45,7 +45,7 @@ export const nodeReader = (base: string | URL = dataRoot): Reader => {
       const { pathToFileURL } = await import('node:url')
       root = asDirectory(base.startsWith('file:') ? new URL(base) : pathToFileURL(base))
     }
-    return readFile(new URL(path, root), 'utf8')
+    return readFile(new URL(path, root))
   }
 }
 
@@ -60,8 +60,29 @@ export const fetchReader = (base: string | URL): Reader => {
     if (!response.ok) {
       throw new Error(`${url}: HTTP ${response.status} ${response.statusText}`)
     }
-    return response.text()
+    return new Uint8Array(await response.arrayBuffer())
   }
+}
+
+/** The payload behind an envelope: `x/y.json` arrives as `x/y.bin.gz`. */
+export const payloadPath = (envelopePath: string): string => {
+  return envelopePath.endsWith('.json')
+    ? `${envelopePath.slice(0, -'.json'.length)}.bin.gz`
+    : `${envelopePath}.bin.gz`
+}
+
+/** Inflate one of those payloads. The Browser and Node 18 both have this
+ *  built in, so the package still has no dependencies. */
+export const gunzip = async (bytes: Uint8Array): Promise<Uint8Array> => {
+  const stream = new Response(bytes).body
+  if (!stream) throw new Error('earthGeoData: the payload could not be streamed to the inflater')
+  const inflated = stream.pipeThrough(new DecompressionStream('gzip'))
+  return new Uint8Array(await new Response(inflated).arrayBuffer())
+}
+
+/** Decode a JSON file's bytes. */
+export const asText = (bytes: Uint8Array): string => {
+  return new TextDecoder().decode(bytes)
 }
 
 /* The reader to use when the caller did not name one. */

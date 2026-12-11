@@ -1,8 +1,8 @@
 import type { DataSource, EarthGeoDataJson, FieldHeader, FieldType, GridHeader, LineTopology, PartHeader, PolygonHeader, RecordRun } from './container.types.js'
 
-/* earthGeoData/1: a JSON envelope, one base64 typed array, and a table that
-   turns raw values into units (raw * scale + offset). Everything here checks
-   its own arithmetic and throws, because nothing downstream will. */
+/* earthGeoData/2: a JSON envelope, one gzipped payload beside it, and a table
+   that turns raw values into units (raw * scale + offset). Everything here
+   checks its own arithmetic and throws, because nothing downstream will. */
 
 type NumericArray =
   | Int8Array | Uint8Array
@@ -28,7 +28,7 @@ const types: Record<FieldType, { size: number; array: NumericArrayConstructor }>
 /* The format is little-endian; typed array views read the platform's order. */
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 
-export const formatId = 'earthGeoData/1'
+export const formatId = 'earthGeoData/2'
 
 const casesHandled = (unhandled: never): never => {
   throw new Error(`earthGeoData: unhandled case ${JSON.stringify(unhandled)}`)
@@ -37,21 +37,8 @@ const casesHandled = (unhandled: never): never => {
 /** Top-level keys the format defines. Everything else lands in `meta`. */
 const envelopeKeys = new Set([
   'format', 'id', 'kind', 'topology', 'title', 'source',
-  'byteLength', 'grid', 'recordCount', 'fields', 'parts', 'polygons', 'stats', 'data',
+  'byteLength', 'grid', 'recordCount', 'fields', 'parts', 'polygons', 'stats',
 ])
-
-export const base64ToBytes = (base64: string, byteLength: number): Uint8Array => {
-  const binary = atob(base64)
-  if (binary.length !== byteLength) {
-    throw new Error(
-      `earthGeoData: base64 decodes to ${binary.length} bytes, the header says ` +
-      `${byteLength}. The payload is not what the envelope describes.`,
-    )
-  }
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
 
 export class EarthGeoData {
   readonly format: string = formatId
@@ -77,12 +64,18 @@ export class EarthGeoData {
   private readonly scaledViews = new Map<string, Float32Array>()
   private gridValuesCache: Float32Array | null = null
 
-  constructor(json: EarthGeoDataJson) {
+  constructor(json: EarthGeoDataJson, bytes: Uint8Array) {
     if (json.format !== formatId) {
       throw new Error(`earthGeoData: format "${json.format}" is not "${formatId}"`)
     }
     if (!littleEndian) {
       throw new Error('earthGeoData: this machine is big-endian; the format is little-endian')
+    }
+    if (bytes.byteLength !== json.byteLength) {
+      throw new Error(
+        `earthGeoData/${json.id}: the payload is ${bytes.byteLength} bytes, the envelope ` +
+        `says ${json.byteLength}. The two files are not the same dataset.`,
+      )
     }
 
     this.id = json.id
@@ -97,7 +90,7 @@ export class EarthGeoData {
     this.parts = json.parts ?? []
     this.polygons = json.polygons ?? []
 
-    this.bytes = base64ToBytes(json.data, json.byteLength)
+    this.bytes = bytes
 
     this.meta = {}
     for (const [key, value] of Object.entries(json)) {
@@ -383,6 +376,6 @@ export class EarthGeoData {
   }
 }
 
-export const parseEarthGeoData = (json: EarthGeoDataJson): EarthGeoData => {
-  return new EarthGeoData(json)
+export const parseEarthGeoData = (json: EarthGeoDataJson, bytes: Uint8Array): EarthGeoData => {
+  return new EarthGeoData(json, bytes)
 }

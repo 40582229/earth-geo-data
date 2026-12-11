@@ -1,7 +1,7 @@
 import type { EarthGeoData } from '../../dataset/container/index.js'
 import { elevationColor } from '../../colour/ramp/index.js'
 import { defaultView, projector, samplerFromGrid } from '../../projection/projector/index.js'
-import { openDataset } from '../../source/index.js'
+import { loadElevationGrid } from '../grid/index.js'
 import type { ElevationGrid } from '../grid/index.js'
 import { gridLayout } from '../layout/index.js'
 import type { ElevationSurface, LoadOptions, SurfaceColour, SurfaceOptions } from './surface.types.js'
@@ -30,7 +30,7 @@ export const buildSurface = (
   const count = columns * height
 
   const positions = new Float32Array(count * 3)
-  const colors = new Float32Array(count * 3)
+  const colors = new Uint16Array(count * 3)
   let write = 0
 
   let lowest = Infinity
@@ -61,11 +61,12 @@ export const buildSurface = (
       // The colour for this same vertex, from the same `metres`.
       // elevationColor hands back one reused triple, so the three numbers go
       // straight into the array before the next call overwrites them — and a
-      // colour function passed in is expected to behave the same way.
+      // colour function passed in is expected to behave the same way. Scaling to
+      // a 16-bit channel is rounded, not truncated, so white stays white.
       const rgb = colourOf(metres, row, column)
-      colors[write] = rgb[0]
-      colors[write + 1] = rgb[1]
-      colors[write + 2] = rgb[2]
+      colors[write] = Math.round(rgb[0] * 65535)
+      colors[write + 1] = Math.round(rgb[1] * 65535)
+      colors[write + 2] = Math.round(rgb[2] * 65535)
 
       if (metres < lowest) lowest = metres
       if (metres > highest) highest = metres
@@ -103,7 +104,7 @@ export const buildSurface = (
     width,
     height,
     view,
-    heights,
+    ...(options.keepHeights ? { heights } : {}),
     info: {
       lowestMetres: lowest,
       highestMetres: highest,
@@ -122,11 +123,10 @@ export const buildSurface = (
 
 /* The one call a first look needs: fetch, decode, and hand back three arrays you can put straight into… */
 export const loadSurface = async (
-  source = 'terrain-1024',
+  source = 'terrain-10800',
   options: LoadOptions = {},
 ): Promise<ElevationSurface> => {
-  const data = await openDataset(source, options)
-  return buildSurfaceFromData(data, options)
+  return buildSurface(await loadElevationGrid(source, options), options)
 }
 
 /** Build a surface from a dataset you already have. */
